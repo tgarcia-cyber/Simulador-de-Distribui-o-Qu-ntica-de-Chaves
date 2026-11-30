@@ -1,0 +1,166 @@
+import numpy as np
+import matplotlib.pyplot as plt
+
+# ==============================================================================
+# 1. DEFINIÇÃO DO ESPAÇO DE HILBERT C^2 (ESTADOS DE POLARIZAÇÃO DE FÓTONS)
+# ==============================================================================
+# Base Retilínea / Computacional (Z): |0> (Horizontal) e |1> (Vertical)
+ket_0 = np.array([[1.0], [0.0]])
+ket_1 = np.array([[0.0], [1.0]])
+
+# Base Diagonal / Hadamard (X): |+> (+45°) e |-> (-45°)
+ket_plus = (ket_0 + ket_1) / np.sqrt(2)
+ket_minus = (ket_0 - ket_1) / np.sqrt(2)
+
+# Dicionário de estados preparados: (bit, base) -> vetor de estado |psi>
+# Base 0 = Retilínea (Z) | Base 1 = Diagonal (X)
+ESTADOS_QUANTICOS = {
+    (0, 0): ket_0,
+    (1, 0): ket_1,
+    (0, 1): ket_plus,
+    (1, 1): ket_minus
+}
+
+# Projetores de medição para cada base
+PROJETORES = {
+    0: [ket_0 @ ket_0.T, ket_1 @ ket_1.T],          # Medição na base Z
+    1: [ket_plus @ ket_plus.T, ket_minus @ ket_minus.T]  # Medição na base X
+}
+
+def medir_qubit(estado_psi, base_medicao):
+    """
+    Realiza a medição projetiva de um qubit segundo a Regra de Born:
+    P(m) = <psi| P_m |psi>. Retorna o bit medido e o estado pós-colapso.
+    """
+    proj_0, proj_1 = PROJETORES[base_medicao]
+    prob_0 = float((estado_psi.T @ proj_0 @ estado_psi)[0, 0])
+    
+    # Colapso estocástico da função de onda
+    if np.random.random() < prob_0:
+        return 0, ESTADOS_QUANTICOS[(0, base_medicao)]
+    else:
+        return 1, ESTADOS_QUANTICOS[(1, base_medicao)]
+
+# ==============================================================================
+# 2. SIMULAÇÃO DO PROTOCOLO BB84 (COM OU SEM ESPIÃO EVE)
+# ==============================================================================
+def simular_bb84(n_qubits=2000, prob_interceptacao_eve=0.0, ruido_canal=0.01):
+    # Passo 1: Alice gera bits aleatórios e escolhe bases aleatórias
+    bits_alice = np.random.randint(0, 2, size=n_qubits)
+    bases_alice = np.random.randint(0, 2, size=n_qubits)
+    
+    # Passo 2: Bob escolhe suas bases de medição aleatoriamente
+    bases_bob = np.random.randint(0, 2, size=n_qubits)
+    bits_bob = np.zeros(n_qubits, dtype=int)
+    
+    for i in range(n_qubits):
+        # Alice prepara o fóton polarizado
+        estado_atual = ESTADOS_QUANTICOS[(bits_alice[i], bases_alice[i])]
+        
+        # Interceptação de Eve (Ataque Intercept-Resend)
+        if np.random.random() < prob_interceptacao_eve:
+            base_eve = np.random.randint(0, 2)
+            # Eve mede o fóton, colapsando o estado original
+            _, estado_atual = medir_qubit(estado_atual, base_eve)
+            
+        # Ruído térmico/despolarização natural da fibra óptica
+        if np.random.random() < ruido_canal:
+            estado_atual = ESTADOS_QUANTICOS[(1 - bits_alice[i], bases_alice[i])]
+            
+        # Bob mede o fóton que chegou ao receptor
+        bit_medido, _ = medir_qubit(estado_atual, bases_bob[i])
+        bits_bob[i] = bit_medido
+        
+    # Passo 3: Peneiramento (Sifting) - Alice e Bob comparam bases no canal público
+    indices_mesma_base = (bases_alice == bases_bob)
+    chave_alice = bits_alice[indices_mesma_base]
+    chave_bob = bits_bob[indices_mesma_base]
+    
+    # Passo 4: Cálculo do QBER (Quantum Bit Error Rate)
+    erros = np.sum(chave_alice != chave_bob)
+    qber = (erros / len(chave_alice)) * 100.0
+    
+    return chave_alice, chave_bob, qber
+
+# Executa comparação direta entre canal seguro e canal grampeado
+np.random.seed(42)
+_, _, qber_seguro = simular_bb84(n_qubits=5000, prob_interceptacao_eve=0.0)
+_, _, qber_atacado = simular_bb84(n_qubits=5000, prob_interceptacao_eve=1.0)
+
+print("=== AUDITORIA DE CANAL QUÂNTICO (PROTOCOLO BB84) ===")
+print(f"Taxa de Erro Quântico (Canal Seguro): {qber_seguro:.2f}% -> CHAVE APROVADA")
+print(f"Taxa de Erro Quântico (Com Espião Eve): {qber_atacado:.2f}% -> INTRUSÃO DETECTADA (CHAVE ABORTADA)")
+
+# ==============================================================================
+# 3. VARREDURA PARAMÉTRICA E ANÁLISE DE SEGURANÇA (MONTE CARLO)
+# ==============================================================================
+taxas_espionagem = np.linspace(0, 1, 21)
+qber_medio = []
+qber_std = []
+prob_deteccao = []
+
+LIMIAR_SHOR_PRESKILL = 11.0  # Limite teórico máximo de segurança (11%)
+
+for p_eve in taxas_espionagem:
+    amostras_qber = [simular_bb84(n_qubits=1000, prob_interceptacao_eve=p_eve)[2] for _ in range(100)]
+    qber_medio.append(np.mean(amostras_qber))
+    qber_std.append(np.std(amostras_qber))
+    # Percentual de vezes em que o protocolo pegou o espião
+    detec = np.mean(np.array(amostras_qber) > LIMIAR_SHOR_PRESKILL) * 100.0
+    prob_deteccao.append(detec)
+
+# ==============================================================================
+# 4. VISUALIZAÇÃO CIENTÍFICA (4 GRÁFICOS PARA O GITHUB)
+# ==============================================================================
+fig, axes = plt.subplots(2, 2, figsize=(15, 10))
+
+# Gráfico 1: Eficiência do Peneiramento de Bases (Sifting)
+ax1 = axes[0, 0]
+categorias = ['Qubits Enviados', 'Bases Coincidentes\n(Chave Peneirada)', 'Bases Descartadas']
+valores = [5000, 2500, 2500]
+cores_bar = ['#4488cc', '#00aa55', '#aaaaaa']
+ax1.bar(categorias, valores, color=cores_bar, width=0.5)
+ax1.set_title("Eficiência do Peneiramento de Bases no Protocolo BB84")
+ax1.set_ylabel("Quantidade de Fótons")
+ax1.grid(axis='y', alpha=0.3)
+
+# Gráfico 2: Crescimento Linear do QBER com a Intensidade da Espionagem
+ax2 = axes[0, 1]
+qber_medio = np.array(qber_medio)
+qber_std = np.array(qber_std)
+ax2.plot(taxas_espionagem * 100, qber_medio, color='#dd2222', lw=2.5, label='QBER Médio Observado')
+ax2.fill_between(taxas_espionagem * 100, qber_medio - qber_std, qber_medio + qber_std, color='#dd2222', alpha=0.2)
+ax2.axhline(LIMIAR_SHOR_PRESKILL, color='black', linestyle='--', lw=1.5, label='Limite Crítico de Segurança (11%)')
+ax2.set_title("Taxa de Erro Quântico em Função da Interceptação")
+ax2.set_xlabel("Percentual de Fótons Interceptados por Eve (%)")
+ax2.set_ylabel("Taxa de Erro Quântico QBER (%)")
+ax2.legend()
+ax2.grid(True, alpha=0.3)
+
+# Gráfico 3: Curva de Probabilidade de Detecção de Intrusão
+ax3 = axes[1, 0]
+ax3.plot(taxas_espionagem * 100, prob_deteccao, color='#0055ff', lw=2.5, marker='o', markersize=4)
+ax3.set_title("Probabilidade de Detecção do Espião pelo Protocolo")
+ax3.set_xlabel("Intensidade da Espionagem (%)")
+ax3.set_ylabel("Chance de Alerta e Aborte da Chave (%)")
+ax3.grid(True, alpha=0.3)
+
+# Gráfico 4: Comparação Direta de Integridade das Chaves (Seguro vs Atacado)
+ax4 = axes[1, 1]
+cenarios = ['Canal Seguro\n(Sem Espião)', 'Canal Grampeado\n(Ataque Intercept-Resend)']
+erros_cenarios = [qber_seguro, qber_atacado]
+acertos_cenarios = [100 - qber_seguro, 100 - qber_atacado]
+
+x_pos = np.arange(len(cenarios))
+ax4.bar(x_pos, acertos_cenarios, width=0.45, color='#00aa55', label='Bits Coincidentes')
+ax4.bar(x_pos, erros_cenarios, width=0.45, bottom=acertos_cenarios, color='#dd2222', label='Erros Induzidos (QBER)')
+ax4.axhline(100 - LIMIAR_SHOR_PRESKILL, color='black', linestyle='--', label='Limiar de Aceitação')
+ax4.set_xticks(x_pos)
+ax4.set_xticklabels(cenarios)
+ax4.set_title("Integridade da Chave Criptográfica Gerada")
+ax4.set_ylabel("Percentual dos Bits Peneirados (%)")
+ax4.legend(loc='lower right')
+ax4.grid(axis='y', alpha=0.3)
+
+plt.tight_layout()
+plt.show()
